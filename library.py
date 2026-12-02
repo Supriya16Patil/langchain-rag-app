@@ -7,8 +7,12 @@ from langchain_core.documents import Document; from langchain_text_splitters imp
 from langchain_google_genai import GoogleGenerativeAIEmbeddings, ChatGoogleGenerativeAI
 from langchain_community.vectorstores import FAISS; from langchain_core.prompts import ChatPromptTemplate
 from langchain_core.output_parsers import StrOutputParser; from langchain_core.runnables import RunnablePassthrough
-if not os.getenv("GOOGLE_API_KEY") and os.getenv("GEMINI_API_KEY"): os.environ["GOOGLE_API_KEY"] = os.environ["GEMINI_API_KEY"]
-print("Gemini API key configured:", bool(os.getenv("GOOGLE_API_KEY")))
+
+api_key = os.getenv("GOOGLE_API_KEY") or os.getenv("GEMINI_API_KEY")
+if not api_key:
+    raise RuntimeError(
+        "Set GOOGLE_API_KEY or GEMINI_API_KEY in the environment before running this script."
+    )
 
 docs = [
     Document(
@@ -122,7 +126,10 @@ print("Original documents:", len(docs))
 print("Chunks created:", len(chunks))
 print("\nFirst chunk preview:\n", chunks[0].page_content)
 
-embeddings = GoogleGenerativeAIEmbeddings(model="gemini-embedding-001")
+embeddings = GoogleGenerativeAIEmbeddings(
+    model="gemini-embedding-001",
+    google_api_key=api_key,
+)
 vectorstore = FAISS.from_documents(chunks, embeddings)
 print("Vector store created successfully.")
 print("Stored chunks:", len(chunks))
@@ -135,7 +142,11 @@ for i, doc in enumerate(retrieved_docs, 1):
     print(f"Result {i} | Source: {doc.metadata.get('doc_id')}")
     print(doc.page_content, "\n")
 
-llm = ChatGoogleGenerativeAI(model="gemini-3.5-flash-lite", temperature=0)
+llm = ChatGoogleGenerativeAI(
+    model="gemini-3.5-flash-lite",
+    temperature=0,
+    api_key=api_key,
+)
 prompt = ChatPromptTemplate.from_template("""You are the Community Library Book-Finder Assistant. Answer visitor questions using ONLY the provided Support Knowledge Documents.
 Rules:
 1. If the requested book is NOT in the provided documents, clearly state that it is not available in the current library records.
@@ -163,9 +174,5 @@ print("\nGEMINI ANSWER:\n", answer)
 print("\nRETRIEVED SOURCES:")
 for doc in retriever.invoke(question):
     print("-", doc.metadata.get("doc_id"))
-
-
-
-
 
 print("Knowledge documents created:", len(docs))
