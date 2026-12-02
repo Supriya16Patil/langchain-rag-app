@@ -1,6 +1,5 @@
 
 import streamlit as st
-import google.generativeai as genai
 
 import os
 from langchain_core.documents import Document; from langchain_text_splitters import RecursiveCharacterTextSplitter
@@ -174,5 +173,9 @@ print("\nGEMINI ANSWER:\n", answer)
 print("\nRETRIEVED SOURCES:")
 for doc in retriever.invoke(question):
     print("-", doc.metadata.get("doc_id"))
+
+
+
+
 
 print("Knowledge documents created:", len(docs))
