@@ -1,4 +1,4 @@
-%pip install -qU langchain langchain-community langchain-text-splitters langchain-google-genai faiss-cpu
+
 import streamlit as st
 import google.generativeai as genai
 
