@@ -1,4 +1,7 @@
 %pip install -qU langchain langchain-community langchain-text-splitters langchain-google-genai faiss-cpu
+import streamlit as st
+import google.generativeai as genai
+
 import os
 from langchain_core.documents import Document; from langchain_text_splitters import RecursiveCharacterTextSplitter
 from langchain_google_genai import GoogleGenerativeAIEmbeddings, ChatGoogleGenerativeAI
