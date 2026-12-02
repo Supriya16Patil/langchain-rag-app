@@ -1,17 +1,29 @@
-
-import streamlit as st
-
 import os
-from langchain_core.documents import Document; from langchain_text_splitters import RecursiveCharacterTextSplitter
+import streamlit as st
+from langchain_core.documents import Document
+from langchain_text_splitters import RecursiveCharacterTextSplitter
 from langchain_google_genai import GoogleGenerativeAIEmbeddings, ChatGoogleGenerativeAI
-from langchain_community.vectorstores import FAISS; from langchain_core.prompts import ChatPromptTemplate
-from langchain_core.output_parsers import StrOutputParser; from langchain_core.runnables import RunnablePassthrough
+from langchain_community.vectorstores import FAISS
+from langchain_core.prompts import ChatPromptTemplate
+from langchain_core.output_parsers import StrOutputParser
+from langchain_core.runnables import RunnablePassthrough
 
-api_key = os.getenv("GOOGLE_API_KEY") or os.getenv("GEMINI_API_KEY")
+# 1. Load API key safely from environment OR Streamlit secrets
+def get_api_key() -> str | None:
+    for key_name in ("GOOGLE_API_KEY", "GEMINI_API_KEY"):
+        if os.getenv(key_name):
+            return os.getenv(key_name)
+        try:
+            if key_name in st.secrets:
+                return st.secrets[key_name]
+        except Exception:
+            pass
+    return None
+
+api_key = get_api_key()
 if not api_key:
-    raise RuntimeError(
-        "Set GOOGLE_API_KEY or GEMINI_API_KEY in the environment before running this script."
-    )
+    st.error("Set GOOGLE_API_KEY or GEMINI_API_KEY in Streamlit Secrets or environment variables.")
+    st.stop()
 
 docs = [
     Document(
@@ -27,8 +39,8 @@ docs = [
             "author": "R.K. Narayan",
             "genre": "Classic Fiction",
             "available": True,
-            "shelf": "A1"
-        }
+            "shelf": "A1",
+        },
     ),
     Document(
         page_content=(
@@ -43,8 +55,8 @@ docs = [
             "author": "A.P.J. Abdul Kalam",
             "genre": "Autobiography",
             "available": True,
-            "shelf": "B2"
-        }
+            "shelf": "B2",
+        },
     ),
     Document(
         page_content=(
@@ -59,8 +71,8 @@ docs = [
             "author": "Ruskin Bond",
             "genre": "Children's Fiction",
             "available": True,
-            "shelf": "C1"
-        }
+            "shelf": "C1",
+        },
     ),
     Document(
         page_content=(
@@ -75,8 +87,8 @@ docs = [
             "author": "Satyajit Ray",
             "genre": "Mystery",
             "available": False,
-            "shelf": "A4"
-        }
+            "shelf": "A4",
+        },
     ),
     Document(
         page_content=(
@@ -91,91 +103,76 @@ docs = [
             "author": "James Clear",
             "genre": "Self-Help",
             "available": True,
-            "shelf": "B1"
-        }
+            "shelf": "B1",
+        },
     ),
-
-    # --- Library Support & Policy Documents ---
     Document(
         page_content=(
             "Library Timings & Location: The community library is open Tuesday to Sunday, "
             "9:30 AM to 7:00 PM. Closed on Mondays and public holidays."
         ),
-        metadata={
-            "doc_id": "FAQ-001",
-            "category": "support_policy",
-            "topic": "timings"
-        }
+        metadata={"doc_id": "FAQ-001", "category": "support_policy", "topic": "timings"},
     ),
     Document(
         page_content=(
             "Borrowing Rules & Membership: Members can borrow up to 2 books at a time for 14 days. "
             "Membership is free with a valid local ID proof. Late returns incur a ₹5/day fine."
         ),
-        metadata={
-            "doc_id": "FAQ-002",
-            "category": "support_policy",
-            "topic": "borrowing"
-        }
-    ),]
+        metadata={"doc_id": "FAQ-002", "category": "support_policy", "topic": "borrowing"},
+    ),
+]
 
-splitter = RecursiveCharacterTextSplitter(chunk_size=220, chunk_overlap=30)
-chunks = splitter.split_documents(docs)
-print("Original documents:", len(docs))
-print("Chunks created:", len(chunks))
-print("\nFirst chunk preview:\n", chunks[0].page_content)
+# 2. Cache the FAISS vector store so embeddings run only once
+@st.cache_resource
+def build_vectorstore(_api_key: str):
+    splitter = RecursiveCharacterTextSplitter(chunk_size=220, chunk_overlap=30)
+    chunks = splitter.split_documents(docs)
+    embeddings = GoogleGenerativeAIEmbeddings(
+        model="gemini-embedding-001",
+        google_api_key=_api_key,
+    )
+    return FAISS.from_documents(chunks, embeddings)
 
-embeddings = GoogleGenerativeAIEmbeddings(
-    model="gemini-embedding-001",
-    google_api_key=api_key,
-)
-vectorstore = FAISS.from_documents(chunks, embeddings)
-print("Vector store created successfully.")
-print("Stored chunks:", len(chunks))
-print("Vector store type:", type(vectorstore).__name__)
-
+vectorstore = build_vectorstore(api_key)
 retriever = vectorstore.as_retriever(search_kwargs={"k": 2})
-question = "Why might my charging session stop after a few minutes?"
-retrieved_docs = retriever.invoke(question)
-for i, doc in enumerate(retrieved_docs, 1):
-    print(f"Result {i} | Source: {doc.metadata.get('doc_id')}")
-    print(doc.page_content, "\n")
 
+# 3. Remove temperature=0 so gemini-3.5-flash-lite stops emitting UserWarning
 llm = ChatGoogleGenerativeAI(
     model="gemini-3.5-flash-lite",
-    temperature=0,
     api_key=api_key,
 )
+
 prompt = ChatPromptTemplate.from_template("""You are the Community Library Book-Finder Assistant. Answer visitor questions using ONLY the provided Support Knowledge Documents.
 Rules:
 1. If the requested book is NOT in the provided documents, clearly state that it is not available in the current library records.
 2. Never invent or recommend books that are not explicitly listed in the provided documents.
 3. If another book in the provided documents matches the same genre, author, or reading level, mention it as an alternative; otherwise, ask if they would like to try another title, author, or genre.
 4. Keep responses concise, helpful, and grounded strictly in the provided context.
-\nContext:\n{context}\nQuestion: {question}""")
+
+Context:
+{context}
+Question: {question}""")
+
 def format_docs(items):
     return "\n\n".join(item.page_content for item in items)
-rag_chain = ({"context": retriever | format_docs, "question": RunnablePassthrough()} | prompt | llm | StrOutputParser())
-print("RAG chain is ready.")
 
-question = "Do you have any mystery books?"
-answer = rag_chain.invoke(question)
-print("QUESTION:", question)
-print("\nGEMINI ANSWER:\n", answer)
-print("\nRETRIEVED SOURCES:")
-for doc in retriever.invoke(question):
-    print("-", doc.metadata.get("doc_id"))
+rag_chain = (
+    {"context": retriever | format_docs, "question": RunnablePassthrough()}
+    | prompt
+    | llm
+    | StrOutputParser()
+)
 
-question = "Looking for something for a 10-year-old."
-answer = rag_chain.invoke(question)
-print("QUESTION:", question)
-print("\nGEMINI ANSWER:\n", answer)
-print("\nRETRIEVED SOURCES:")
-for doc in retriever.invoke(question):
-    print("-", doc.metadata.get("doc_id"))
+# 4. Render a clean Streamlit UI instead of console-only print() calls
+st.title("Community Library Book-Finder")
+question = st.text_input(
+    "Ask about available books, genres, or library timings:",
+    placeholder="e.g., Do you have any mystery books?",
+)
 
-
-
-
-
-print("Knowledge documents created:", len(docs))
+if question:
+    with st.spinner("Searching library catalogue..."):
+        answer = rag_chain.invoke(question)
+        sources = retriever.invoke(question)
+    st.markdown(answer)
+    st.caption("Sources: " + ", ".join(doc.metadata.get("doc_id", "unknown") for doc in sources))
